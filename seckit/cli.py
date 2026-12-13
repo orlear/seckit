@@ -345,8 +345,10 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--plan", action="store_true", help="Show the files and diffs init would write; change nothing")
         if command not in ("mcp", "trust"):
             output = cmd.add_mutually_exclusive_group()
-            output.add_argument("--json", dest="json", action="store_true", default=True, help="Structured output (default)")
-            output.add_argument("--human", dest="json", action="store_false", help="Readable terminal output")
+            output.add_argument("--json", dest="json", action="store_true", default=None,
+                                help="Structured output (default when stdout is not a terminal)")
+            output.add_argument("--human", dest="json", action="store_false",
+                                help="Readable output (default when stdout is a terminal)")
         if command == "fix":
             mode = cmd.add_mutually_exclusive_group()
             mode.add_argument("--check", action="store_true", help="Propose reviewable diffs (default)")
@@ -377,6 +379,9 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--format", choices=["markdown", "sarif", "json"], default="markdown")
             cmd.add_argument("--output", type=Path, help="Write the report to this file instead of stdout")
     ns = parser.parse_args(argv)
+    if getattr(ns, "json", False) is None:
+        # People read a terminal; agents and pipes get JSON. An explicit flag always wins.
+        ns.json = not sys.stdout.isatty()
     root = (ns.root if ns.root is not None else _default_root()).resolve()
     if not root.is_dir():
         message = "--root must be a directory, not a file." if root.exists() else "Project directory does not exist."

@@ -129,6 +129,31 @@ class CLITests(unittest.TestCase):
             self.assertEqual(code,0)
             self.assertIn('Seckit',out)
 
+    def run_tty(self, args):
+        output, errors = io.StringIO(), io.StringIO()
+        output.isatty = lambda: True
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = cli.main(args)
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_terminal_defaults_to_human_and_json_flag_wins(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(provision, 'tools', return_value={'trivy':'trivy','semgrep':'semgrep'}):
+            code,out,_=self.run_tty(['init','--root',tmp])
+            self.assertEqual(code,0)
+            self.assertIn('Seckit ready',out)
+            self.assertNotIn('{',out.splitlines()[0])
+            code,out,_=self.run_tty(['init','--root',tmp,'--json'])
+            self.assertEqual(code,0)
+            self.assertIn('stack',json.loads(out))
+
+    def test_terminal_errors_are_plain_text(self):
+        with patch.object(provision, 'tools', side_effect=provision.ProvisionError('Semgrep installation failed')):
+            with tempfile.TemporaryDirectory() as tmp:
+                code,out,err=self.run_tty(['init','--root',tmp])
+        self.assertEqual(code,2)
+        self.assertEqual(out,'')
+        self.assertIn('Semgrep installation failed',err)
+
     def test_fix_defaults_to_json_proposal_without_prompt_or_project_execution(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cache:
             root=Path(tmp)
