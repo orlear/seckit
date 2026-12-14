@@ -275,7 +275,7 @@ def _reported_errors(data: dict[str, Any], scanner: str) -> list[str]:
 SKIP_ANYWHERE = [".git", ".seckit", ".guardkit", "node_modules", ".venv", "venv"]
 SKIP_AT_ROOT = ["dist", "build", ".next", "vendor"]
 SEMGREP_MAX_BYTES = 5_000_000
-_SEMGREP_SUFFIXES = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
+_SEMGREP_SUFFIXES = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java"}
 _JAVA_ARCHIVES = {".jar", ".war", ".ear", ".par"}
 _COVERAGE_ENTRIES = 500_000
 

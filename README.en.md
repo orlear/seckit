@@ -21,7 +21,7 @@ Seckit finds vulnerabilities and leaked secrets. Your agent reviews the findings
 
 | What | How |
 |---|---|
-| 🧩 **Code** | finds dangerous patterns in Python, JS, TS (Semgrep) |
+| 🧩 **Code** | finds dangerous patterns in Python, JS, TS, Go, Java (Semgrep) |
 | 📦 **Dependencies** | finds known CVEs in packages (Trivy) |
 | ⚙️ **Config** | checks Dockerfile, Kubernetes, Terraform (Trivy) |
 | 🔑 **Leaked secrets** | finds keys and tokens in project files without printing values |

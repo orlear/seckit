@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import ledger, sandbox
+from . import graph, ledger, sandbox
 from .scanning import _ABS, _run, mask_secrets, normalize_semgrep
 from .zones import zone
 
@@ -242,8 +242,8 @@ def score(counts: dict[str, int]) -> int:
 
 
 def profiles(root: Path, path: str = "", walk: dict[str, Any] | None = None
-             ) -> Iterator[tuple[str, Path, str | None, list[tuple[int, str, str, str]]]]:
-    """(relative path, path, zone, signal hits) for each readable source file."""
+             ) -> Iterator[tuple[str, Path, str | None, list[tuple[int, str, str, str]], list[str]]]:
+    """(relative path, path, zone, signal hits, import specifiers) for each readable source file."""
     for rel, file in iter_files(root, SOURCE_SUFFIXES, path, walk):
         text = read_text(file)
         if text is None:
@@ -251,7 +251,14 @@ def profiles(root: Path, path: str = "", walk: dict[str, Any] | None = None
         hits = _signals(text, file.suffix.lower())
         if "/pages/api/" in "/" + rel or "/app/api/" in "/" + rel:
             hits.insert(0, (1, "entry", "next-api-file", ""))
-        yield rel, file, zone(rel), hits
+        yield rel, file, zone(rel), hits, graph.specifiers(text, file.suffix.lower())
+
+
+def ranked(root: Path, counts: dict[str, dict[str, int]], imports: dict[str, list[str]]
+           ) -> dict[str, tuple[int, dict[str, Any]]]:
+    """Score per file with signals: its own signals plus what it reaches through imports."""
+    links = graph.link(root, imports, counts)
+    return {rel: (score(c) + links.get(rel, {}).get("bonus", 0), links.get(rel, {})) for rel, c in counts.items()}
 
 
 def attack_surface(root: Path, path: str = "", kind: str | None = None, limit: int = 200,
@@ -271,7 +278,8 @@ def attack_surface(root: Path, path: str = "", kind: str | None = None, limit: i
     deprioritized: dict[str, dict[str, int]] = {}
     scanned = 0
     walk: dict[str, Any] = {}
-    for rel, file, area, hits in profiles(root, path, walk):
+    imports: dict[str, list[str]] = {}
+    for rel, file, area, hits, specs in profiles(root, path, walk):
         scanned += 1
         if area is not None and not include_zones:
             bucket = deprioritized.setdefault(area, {"files": 0, "signals": 0})
@@ -280,35 +288,43 @@ def attack_surface(root: Path, path: str = "", kind: str | None = None, limit: i
             continue
         suffix = file.suffix.lower()
         languages[suffix] = languages.get(suffix, 0) + 1
+        imports[rel] = specs
         for number, k, label, line in hits:
             bucket_name = _KINDS[k]
             totals[bucket_name] += 1
             per_file.setdefault(rel, {"entry": 0, "sink": 0, "auth": 0, "default": 0})[k] += 1
             if (kind is None or kind == bucket_name) and len(lists[bucket_name]) < limit:
                 lists[bucket_name].append({"file": rel, "line": number, "label": label, "snippet": snippet(line)})
-    ranked, skipped = [], 0
+    rows, skipped = [], 0
     reviewed = ledger.reviewed(root)
+    scores = ranked(root, per_file, imports)
     for rel, c in per_file.items():
         if c["entry"] or c["sink"] or c["default"]:
             state = ledger.review_state(root, rel, reviewed)
             if unreviewed and state == "current":
                 skipped += 1
                 continue
-            row = {"file": rel, "score": score(c), "entry_points": c["entry"], "sinks": c["sink"],
+            value, links = scores[rel]
+            row = {"file": rel, "score": value, "entry_points": c["entry"], "sinks": c["sink"],
                    "controls": c["auth"], "insecure_defaults": c["default"],
                    "unguarded_entry": bool(c["entry"] and not c["auth"])}
+            for key in ("reaches_sinks_in", "reaches_sinks_in_count", "reached_from_entries", "reached_from_entries_count"):
+                if key in links:
+                    row[key] = links[key]
             if zone(rel):
                 row["zone"] = zone(rel)
             if state:
                 row["reviewed"] = state
-            ranked.append(row)
-    ranked.sort(key=lambda r: (-r["score"], r["file"]))
+            rows.append(row)
+    rows.sort(key=lambda r: (-r["score"], r["file"]))
     result: dict[str, Any] = {"files_scanned": scanned, "languages": dict(sorted(languages.items())), "totals": totals,
-                              "review_order": ranked[:50],
+                              "review_order": rows[:50],
                               "truncated": any(totals[k] > len(lists[k]) for k in lists if kind in (None, k)),
                               "files_truncated": walk["truncated"], "files_too_large": len(walk["oversized"]),
                               "deprioritized": dict(sorted(deprioritized.items())),
                               "note": "Heuristic signals for manual review. A sink is a place to trace input into, not a finding. "
+                                      "Scores add sinks an entry file reaches through imports (`reaches_sinks_in`) and entry "
+                                      "files that reach a sink file (`reached_from_entries`). "
                                       "Files under `deprioritized` (tests, fixtures, examples, docs, generated) are left out; "
                                       "`seckit residue` samples them."}
     if unreviewed:

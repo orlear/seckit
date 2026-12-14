@@ -1,0 +1,307 @@
+rules:
+  - id: seckit.java.command-injection
+    languages: [java]
+    mode: taint
+    severity: ERROR
+    message: Request data reaches an operating-system command.
+    pattern-sources:
+      - pattern: (HttpServletRequest $REQ).getParameter(...)
+      - pattern: (HttpServletRequest $REQ).getParameterValues(...)
+      - pattern: (HttpServletRequest $REQ).getHeader(...)
+      - pattern: (HttpServletRequest $REQ).getQueryString()
+      - pattern: (HttpServletRequest $REQ).getPathInfo()
+      - pattern: (HttpServletRequest $REQ).getCookies()
+      - pattern: (HttpServletRequest $REQ).getInputStream()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestHeader(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestBody $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @QueryParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathParam(...) $T $X, ...) { ... }
+          - pattern: $X
+    pattern-sinks:
+      - pattern: Runtime.getRuntime().exec(...)
+      - pattern: (Runtime $RT).exec(...)
+      - pattern: new ProcessBuilder(...)
+      - pattern: (ProcessBuilder $PB).command(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: An attacker may execute operating-system commands with the application's privileges.
+      remediation: Run a fixed program with an argument array, never a shell with request data; allowlist each argument.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.sql-injection
+    languages: [java]
+    mode: taint
+    severity: ERROR
+    message: Request data reaches the text of a SQL or JPQL query; use bound parameters.
+    pattern-sources:
+      - pattern: (HttpServletRequest $REQ).getParameter(...)
+      - pattern: (HttpServletRequest $REQ).getParameterValues(...)
+      - pattern: (HttpServletRequest $REQ).getHeader(...)
+      - pattern: (HttpServletRequest $REQ).getQueryString()
+      - pattern: (HttpServletRequest $REQ).getPathInfo()
+      - pattern: (HttpServletRequest $REQ).getCookies()
+      - pattern: (HttpServletRequest $REQ).getInputStream()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestHeader(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestBody $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @QueryParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathParam(...) $T $X, ...) { ... }
+          - pattern: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: (java.sql.Statement $S).executeQuery($Q)
+              - pattern: (java.sql.Statement $S).execute($Q, ...)
+              - pattern: (java.sql.Statement $S).executeUpdate($Q, ...)
+              - pattern: (java.sql.Statement $S).addBatch($Q)
+              - pattern: (Statement $S).executeQuery($Q)
+              - pattern: (Statement $S).execute($Q, ...)
+              - pattern: (Statement $S).executeUpdate($Q, ...)
+              - pattern: (Connection $C).prepareStatement($Q, ...)
+              - pattern: (Connection $C).prepareCall($Q, ...)
+              - pattern: (EntityManager $EM).createQuery($Q, ...)
+              - pattern: (EntityManager $EM).createNativeQuery($Q, ...)
+              - pattern: (JdbcTemplate $J).query($Q, ...)
+              - pattern: (JdbcTemplate $J).queryForList($Q, ...)
+              - pattern: (JdbcTemplate $J).queryForObject($Q, ...)
+              - pattern: (JdbcTemplate $J).update($Q, ...)
+              - pattern: (JdbcTemplate $J).execute($Q, ...)
+          - focus-metavariable: $Q
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: An attacker may alter SQL commands and read or modify database records.
+      remediation: Keep the query text constant; bind request values with PreparedStatement setters or named parameters.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.ssrf
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled URL reaches an outbound request.
+    pattern-sources:
+      - pattern: (HttpServletRequest $REQ).getParameter(...)
+      - pattern: (HttpServletRequest $REQ).getParameterValues(...)
+      - pattern: (HttpServletRequest $REQ).getHeader(...)
+      - pattern: (HttpServletRequest $REQ).getQueryString()
+      - pattern: (HttpServletRequest $REQ).getPathInfo()
+      - pattern: (HttpServletRequest $REQ).getCookies()
+      - pattern: (HttpServletRequest $REQ).getInputStream()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestHeader(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestBody $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @QueryParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathParam(...) $T $X, ...) { ... }
+          - pattern: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new URL($U)
+              - pattern: URI.create($U)
+              - pattern: new URI($U)
+              - pattern: HttpRequest.newBuilder($U)
+              - pattern: (RestTemplate $RT).getForObject($U, ...)
+              - pattern: (RestTemplate $RT).getForEntity($U, ...)
+              - pattern: (RestTemplate $RT).postForObject($U, ...)
+              - pattern: (RestTemplate $RT).postForEntity($U, ...)
+              - pattern: (RestTemplate $RT).exchange($U, ...)
+              - pattern: (WebClient $WC).get().uri($U, ...)
+          - focus-metavariable: $U
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: An attacker may cause server requests to internal or restricted network services.
+      remediation: Allowlist destinations and reject private, loopback, and link-local addresses after resolution.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.path-traversal
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled path reaches a filesystem operation.
+    pattern-sources:
+      - pattern: (HttpServletRequest $REQ).getParameter(...)
+      - pattern: (HttpServletRequest $REQ).getParameterValues(...)
+      - pattern: (HttpServletRequest $REQ).getHeader(...)
+      - pattern: (HttpServletRequest $REQ).getQueryString()
+      - pattern: (HttpServletRequest $REQ).getPathInfo()
+      - pattern: (HttpServletRequest $REQ).getCookies()
+      - pattern: (HttpServletRequest $REQ).getInputStream()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestHeader(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestBody $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @QueryParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathParam(...) $T $X, ...) { ... }
+          - pattern: $X
+    pattern-sanitizers:
+      - pattern: FilenameUtils.getName(...)
+      - pattern: (Path $P).getFileName()
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new File($P, ...)
+              - pattern: new File($BASE, $P)
+              - pattern: new FileInputStream($P)
+              - pattern: new FileOutputStream($P, ...)
+              - pattern: new FileReader($P)
+              - pattern: Paths.get($P, ...)
+              - pattern: Path.of($P, ...)
+              - pattern: (Path $BASEPATH).resolve($P)
+          - focus-metavariable: $P
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: Path manipulation may read, overwrite or delete files outside the intended directory.
+      remediation: Resolve against a fixed base directory, normalize, and verify the result starts with the base.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.open-redirect
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled URL is used as a redirect target.
+    pattern-sources:
+      - pattern: (HttpServletRequest $REQ).getParameter(...)
+      - pattern: (HttpServletRequest $REQ).getParameterValues(...)
+      - pattern: (HttpServletRequest $REQ).getHeader(...)
+      - pattern: (HttpServletRequest $REQ).getQueryString()
+      - pattern: (HttpServletRequest $REQ).getPathInfo()
+      - pattern: (HttpServletRequest $REQ).getCookies()
+      - pattern: (HttpServletRequest $REQ).getInputStream()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathVariable(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestHeader(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @RequestBody $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @QueryParam(...) $T $X, ...) { ... }
+              - pattern-inside: |
+                  $RET $METHOD(..., @PathParam(...) $T $X, ...) { ... }
+          - pattern: $X
+    pattern-sinks:
+      - patterns:
+          - pattern: (HttpServletResponse $RESP).sendRedirect($U)
+          - focus-metavariable: $U
+      - pattern: '"redirect:" + $U'
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: Users may be sent to attacker-controlled sites that look like part of the application.
+      remediation: Redirect only to relative paths or allowlisted hosts.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.unsafe-deserialization
+    languages: [java]
+    severity: ERROR
+    message: Java native deserialization of a stream can execute code through gadget chains.
+    pattern-either:
+      - pattern: (ObjectInputStream $OIS).readObject()
+      - pattern: (ObjectInputStream $OIS).readUnshared()
+      - pattern: (XMLDecoder $DEC).readObject()
+      - pattern: new XStream(...).fromXML(...)
+      - pattern: (XStream $XS).fromXML(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: Crafted serialized input may execute code during deserialization.
+      remediation: Use a data-only format such as JSON with explicit types, or an ObjectInputFilter allowlist for trusted streams.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.weak-hash
+    languages: [java]
+    severity: WARNING
+    message: MD5 or SHA-1 is not collision resistant; do not use it for passwords, signatures or integrity.
+    pattern-either:
+      - pattern: MessageDigest.getInstance("MD5", ...)
+      - pattern: MessageDigest.getInstance("md5", ...)
+      - pattern: MessageDigest.getInstance("SHA-1", ...)
+      - pattern: MessageDigest.getInstance("SHA1", ...)
+      - pattern: MessageDigest.getInstance("sha1", ...)
+    metadata:
+      category: security
+      confidence: LOW
+      impact: Collisions or fast brute force may defeat the check that relies on this hash.
+      remediation: Use SHA-256 for integrity, HMAC for authentication, and bcrypt, scrypt or Argon2 for passwords.
+      license: FSL-1.1-ALv2
+  - id: seckit.java.tls-trust-all
+    languages: [java]
+    severity: WARNING
+    message: A trust manager or hostname verifier accepts every certificate or host.
+    pattern-either:
+      - pattern: |
+          class $C implements X509TrustManager {
+            ...
+            public void checkServerTrusted(...) {}
+            ...
+          }
+      - pattern: |
+          new X509TrustManager() {
+            ...
+            public void checkServerTrusted(...) {}
+            ...
+          }
+      - pattern: '(String $H, SSLSession $S) -> true'
+      - pattern: NoopHostnameVerifier.INSTANCE
+    metadata:
+      category: security
+      confidence: HIGH
+      impact: A network attacker may intercept or alter TLS traffic.
+      remediation: Use the default trust manager and hostname verification; add a private CA to a trust store instead.
+      license: FSL-1.1-ALv2

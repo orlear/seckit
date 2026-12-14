@@ -64,6 +64,12 @@ is also where a real issue can be lost. Seckit keeps the narrowing checkable:
   it changes. A stale false positive is no SARIF suppression and is listed as
   untriaged in Markdown reports. Hashes use masked text, so secret values never
   influence them.
+- The review order follows imports. A static import graph (Python modules,
+  relative JS/TS specifiers, Go packages under the root `go.mod`, Java
+  single-type imports; read as text, depth 3) adds to an entry file's score
+  the sinks it reaches (`reaches_sinks_in`) and to a sink file's score the
+  entry files that reach it (`reached_from_entries`). Unresolved imports are
+  ignored; the graph only raises files, it never drops one.
 - Zones lower priority and never hide: findings keep a `zone` and sort after
   production code of the same priority.
 - `residue` reviews every removal and draws a spot-check sample each ISO week,

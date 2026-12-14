@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from seckit import agents, audit, ledger, report, residue, scanning, triage, trust, zones
+from seckit import agents, audit, graph, ledger, report, residue, scanning, triage, trust, zones
 
 
 def write(root: Path, rel: str, text: str) -> Path:
@@ -149,6 +149,42 @@ class SurfaceSieveTests(unittest.TestCase):
             self.assertEqual([r["file"] for r in audit.attack_surface(root)["review_order"]], ["src/build/handler.py"])
 
 
+class GraphRankingTests(unittest.TestCase):
+    def test_entry_that_reaches_a_sink_through_imports_ranks_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "app/__init__.py", "")
+            write(root, "app/routes.py", "from .shell import run\n@app.route('/a')\ndef a():\n    run(request.args['c'])\n")
+            write(root, "app/other.py", "@app.route('/b')\ndef b():\n    return 1\n")
+            write(root, "app/shell.py", "import subprocess\ndef run(c):\n    subprocess.run(c, shell=True)\n")
+            rows = {r["file"]: r for r in audit.attack_surface(root)["review_order"]}
+            self.assertEqual(rows["app/routes.py"]["reaches_sinks_in"], ["app/shell.py"])
+            self.assertEqual(rows["app/shell.py"]["reached_from_entries"], ["app/routes.py"])
+            self.assertGreater(rows["app/routes.py"]["score"], rows["app/other.py"]["score"])
+            self.assertNotIn("reaches_sinks_in", rows["app/other.py"])
+
+    def test_resolves_js_go_and_java_imports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "go.mod", "module example.com/svc\n")
+            files = {
+                "web/server.ts": "import { q } from './db.js'\nconst h = require('../lib/exec')\n",
+                "web/db.ts": "", "lib/exec/index.js": "",
+                "cmd/main.go": 'package main\nimport (\n  "fmt"\n  st "example.com/svc/store"\n)\n',
+                "store/db.go": "", "store/db_util.go": "",
+                "src/main/java/a/Web.java": "import a.data.Repo;\nimport java.util.List;\n",
+                "src/main/java/a/data/Repo.java": "",
+            }
+            for rel, text in files.items():
+                write(root, rel, text)
+            suffix = lambda rel: Path(rel).suffix
+            resolver = graph.Resolver(files, graph.go_module(root))
+            resolve = lambda rel: resolver.resolve(rel, graph.specifiers(files[rel], suffix(rel)))
+            self.assertEqual(resolve("web/server.ts"), {"web/db.ts", "lib/exec/index.js"})
+            self.assertEqual(resolve("cmd/main.go"), {"store/db.go", "store/db_util.go"})
+            self.assertEqual(resolve("src/main/java/a/Web.java"), {"src/main/java/a/data/Repo.java"})
+
+
 class ResidueTests(unittest.TestCase):
     def _ignore(self, root: Path, rules: list[dict]) -> None:
         write(root, ".seckit/ignore.json", json.dumps({"ignore": rules}))
@@ -191,24 +227,24 @@ class ResidueTests(unittest.TestCase):
     def test_blind_spots_and_rotating_spot_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write(root, "main.go", "package main\n")
+            write(root, "main.rb", "puts 1\n")
             write(root, "quiet.py", "x = 1\n")
             write(root, "routes.py", "@app.route('/x')\ndef x():\n    pass\n")
             write(root, "tests/test_routes.py", "@app.route('/debug')\ndef d():\n    pass\n")
             write(root, "vendor/lib/a.js", "eval(x)\n")
             result = residue.residue(root, {"findings": [], "errors": []}, sample=10, week="2026-W01")
             spots = result["blind_spots"]
-            self.assertEqual(spots["languages_without_semgrep_rules"], {".go": 1})
+            self.assertEqual(spots["languages_without_semgrep_rules"], {".rb": 1})
             self.assertEqual(spots["excluded_folders"][0]["folder"], "vendor/")
             self.assertEqual(spots["zone_files_with_entry_points"][0]["file"], "tests/test_routes.py")
             self.assertIn("vendored_source_not_analysed", [a["kind"] for a in result["attention"]])
             picked = [item["file"] for item in result["spot_check"]["files"]]
-            self.assertEqual(picked[:1], ["main.go"])  # production pools are drawn first
-            self.assertEqual(set(picked), {"main.go", "quiet.py", "tests/test_routes.py"})
+            self.assertEqual(picked[:1], ["main.rb"])  # production pools are drawn first
+            self.assertEqual(set(picked), {"main.rb", "quiet.py", "tests/test_routes.py"})
             self.assertEqual(result["review_queue"]["next"][0]["file"], "routes.py")
-            ledger.mark(root, ["main.go", "routes.py"], "spot-check")
+            ledger.mark(root, ["main.rb", "routes.py"], "spot-check")
             again = residue.residue(root, {"findings": [], "errors": []}, sample=10, week="2026-W01")
-            self.assertNotIn("main.go", [item["file"] for item in again["spot_check"]["files"]])
+            self.assertNotIn("main.rb", [item["file"] for item in again["spot_check"]["files"]])
             self.assertEqual(again["review_queue"]["reviewed_current"], 1)
 
 

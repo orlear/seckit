@@ -1,12 +1,15 @@
 """Measure findings on labeled clean and vulnerable fixtures (not a general quality claim)."""
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from seckit import audit, provision  # noqa: E402
+from seckit.report import brief  # noqa: E402
 from seckit.scanning import scan  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -17,11 +20,51 @@ def ratio(numerator: int, denominator: int):
     return numerator / denominator if denominator else None
 
 
+def _size(full: str, short: str) -> dict:
+    """Bytes and approximate tokens (bytes / 4) of the full and the reduced output."""
+    a, b = len(full.encode()), len(short.encode())
+    return {"full_bytes": a, "reduced_bytes": b, "full_tokens_approx": a // 4, "reduced_tokens_approx": b // 4,
+            "saved_percent": round(100 * (a - b) / a, 1) if a else None}
+
+
+def output_size(positive: dict) -> dict:
+    """What an agent reads: `scan --json` against `scan --json --brief`, and `surface`
+    with every zone against the default (production code only), on this repository."""
+    surface_all = json.dumps(audit.attack_surface(ROOT, include_zones=True), indent=2, ensure_ascii=False)
+    surface = json.dumps(audit.attack_surface(ROOT), indent=2, ensure_ascii=False)
+    return {"scan_positive_fixture": _size(json.dumps(positive, indent=2), json.dumps(brief(positive), separators=(",", ":"), ensure_ascii=False)),
+            "surface_repository": _size(surface_all, surface),
+            "note": "Tokens are estimated as bytes / 4. Reduced: scan --brief; surface without tests, fixtures, examples and docs."}
+
+
+def _summary(result: dict) -> None:
+    """A Markdown table for the GitHub Actions job summary, when running there."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not target:
+        return
+    code, sizes = result["static_rule_precision_recall"], result["output_size"]
+    lines = ["## Seckit benchmark", "",
+             f"Rules: precision {code['precision']}, recall {code['recall']} "
+             f"({code['true_positive']}/{code['expected']} expected matches, {code['false_positive']} false positives).", "",
+             "| Output | Full, ~tokens | Reduced, ~tokens | Saved |", "|---|---|---|---|"]
+    for name in ("scan_positive_fixture", "surface_repository"):
+        row = sizes[name]
+        lines.append(f"| {name} | {row['full_tokens_approx']} | {row['reduced_tokens_approx']} | {row['saved_percent']}% |")
+    with open(target, "a", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trivy", required=True, help="path/name of locally installed Trivy executable")
-    parser.add_argument("--semgrep", required=True, help="path/name of locally installed Semgrep executable")
+    parser.add_argument("--trivy", help="Trivy executable (default: the one `seckit init` installed)")
+    parser.add_argument("--semgrep", help="Semgrep executable (default: the one `seckit init` installed)")
     args = parser.parse_args()
+    if not (args.trivy and args.semgrep):
+        installed = provision.tools(install=False)
+        args.trivy, args.semgrep = args.trivy or installed.get("trivy"), args.semgrep or installed.get("semgrep")
+        if not (args.trivy and args.semgrep):
+            print(json.dumps({"status": "blocked", "reason": "Scanners missing; run `seckit init` or pass --trivy and --semgrep"}))
+            return 2
 
     positive_root = HERE / LABELS["positive_fixture"]
     clean_root = HERE / LABELS["clean_fixture"]
@@ -67,7 +110,7 @@ def main() -> None:
         for category in expected_categories
     }
     category_recall = ratio(sum(row["detected"] for row in category_metrics.values()), len(category_metrics))
-    print(json.dumps({
+    result = {
         "fixture_pair": [str(positive_root.relative_to(ROOT)), str(clean_root.relative_to(ROOT))],
         "static_rule_precision_recall": code_metrics,
         "clean_code_findings": clean_code_count,
@@ -78,7 +121,11 @@ def main() -> None:
         "elapsed_seconds": round(elapsed, 3), "setup_seconds": None,
         "setup_note": "Tool installation and Trivy database provisioning are external and unmeasured.",
         "errors": {"positive": positive["errors"], "clean": clean["errors"], "hard_negative": hard_negative["errors"]},
-    }, indent=2))
+        "output_size": output_size(positive),
+    }
+    print(json.dumps(result, indent=2))
+    _summary(result)
+    return 1 if code_metrics["false_negative"] or code_metrics["false_positive"] else 0
 
 
 if __name__ == "__main__":

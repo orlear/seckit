@@ -27,7 +27,7 @@ from typing import Any
 from . import audit, ignores, ledger, triage, trust
 from .scanning import SKIP_AT_ROOT, UNTRUSTED
 
-_SEMGREP_SUFFIXES = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
+_SEMGREP_SUFFIXES = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java"}
 _HIGH = {"P0", "P1"}
 _LIST = 20
 _BROAD_FINDINGS = 10
@@ -138,7 +138,8 @@ def residue(root: Path, report: dict[str, Any], sample: int = 5, week: str | Non
     languages: dict[str, int] = {}
     pool: list[tuple[str, str]] = []
     walk: dict[str, Any] = {}
-    for rel, file, area, hits in audit.profiles(root, "", walk):
+    imports: dict[str, list[str]] = {}
+    for rel, file, area, hits, specs in audit.profiles(root, "", walk):
         counts = {"entry": 0, "sink": 0, "auth": 0, "default": 0}
         for hit in hits:
             counts[hit[1]] += 1
@@ -155,6 +156,7 @@ def residue(root: Path, report: dict[str, Any], sample: int = 5, week: str | Non
                 pool.append((rel, "zone_sink", f"{area} file with sinks"))
             continue
         production[rel] = counts
+        imports[rel] = specs
         suffix = file.suffix.lower()
         if suffix not in _SEMGREP_SUFFIXES:
             languages[suffix] = languages.get(suffix, 0) + 1
@@ -172,6 +174,7 @@ def residue(root: Path, report: dict[str, Any], sample: int = 5, week: str | Non
     verdicts = _verdicts(root, candidates)
 
     queue, current = [], 0
+    scores = audit.ranked(root, {rel: c for rel, c in production.items() if any(c.values())}, imports)
     for rel, counts in production.items():
         if not (counts["entry"] or counts["sink"] or counts["default"]):
             continue
@@ -179,7 +182,7 @@ def residue(root: Path, report: dict[str, Any], sample: int = 5, week: str | Non
         if state == "current":
             current += 1
         else:
-            queue.append({"file": rel, "score": audit.score(counts), "reviewed": state or "never",
+            queue.append({"file": rel, "score": scores[rel][0], "reviewed": state or "never",
                           "unguarded_entry": bool(counts["entry"] and not counts["auth"])})
     queue.sort(key=lambda r: (-r["score"], r["file"]))
 
