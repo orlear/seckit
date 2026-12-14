@@ -1,2 +1,2 @@
 """Seckit: local security tools for coding agents."""
-__version__ = "0.3.1"
+__version__ = "0.4.0"
