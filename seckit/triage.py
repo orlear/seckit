@@ -13,10 +13,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import trust
+from . import ledger, trust
 
 FILE = Path(".seckit") / "triage.json"
 VERDICTS = ("true_positive", "false_positive", "needs_info", "fixed")
+# Where the finding pointed when the verdict was recorded (see `scanning.locate`).
+_BINDING = ("fingerprint", "context", "file", "line", "rule_id")
 
 
 def _existing(root: Path) -> Path:
@@ -74,6 +76,11 @@ def record(root: Path, finding_id: str, verdict: str, reason: str, evidence: str
     entry = {"verdict": verdict, "reason": reason.strip(), "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     if evidence:
         entry["evidence"] = str(evidence)[:4000]
+    # Bind the verdict to the code it was given for, from the latest scan on this machine:
+    # it then follows the finding when lines move and turns stale when that code changes.
+    located = ledger.lookup(root, finding_id.strip())
+    if located:
+        entry.update({key: located[key] for key in _BINDING if key in located})
     entries[finding_id.strip()] = entry
     temp = folder / f".triage.{os.getpid()}.tmp"
     temp.write_text(json.dumps({"triage": dict(sorted(entries.items()))}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -86,6 +93,34 @@ def record(root: Path, finding_id: str, verdict: str, reason: str, evidence: str
     return {"id": finding_id.strip(), **entry, "applied": was_accepted}
 
 
+def match(entries: dict[str, dict[str, Any]], finding: dict[str, Any],
+          by_fingerprint: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
+    """The verdict for a finding: by id, else by content fingerprint (the lines moved).
+
+    A verdict whose surrounding code changed since it was recorded is returned
+    with `stale: true`: the reason may no longer hold, so it needs a new look.
+    """
+    if by_fingerprint is None:
+        by_fingerprint = fingerprints(entries)
+    entry, matched = entries.get(str(finding.get("id"))), "id"
+    if entry is None and finding.get("fingerprint"):
+        entry, matched = by_fingerprint.get(str(finding["fingerprint"])), "fingerprint"
+    if entry is None:
+        return None
+    result = dict(entry)
+    if matched == "fingerprint":
+        result["matched_by"] = "fingerprint"
+    if entry.get("context") and finding.get("context") and entry["context"] != finding["context"]:
+        result["stale"] = True
+    elif entry.get("fingerprint") and finding.get("fingerprint") and entry["fingerprint"] != finding["fingerprint"]:
+        result["stale"] = True
+    return result
+
+
+def fingerprints(entries: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {str(e["fingerprint"]): e for e in entries.values() if isinstance(e.get("fingerprint"), str)}
+
+
 def annotate(root: Path, report: dict[str, Any]) -> dict[str, Any]:
     if not accepted(root) and _read(root):
         notice = trust.untrusted_notice(_relative(root), "its verdicts were not applied")
@@ -93,8 +128,11 @@ def annotate(root: Path, report: dict[str, Any]) -> dict[str, Any]:
             report["warnings"].append(notice)
     entries = load(root)
     if entries:
+        index = fingerprints(entries)
         for key in ("findings", "suppressed"):
             for finding in report.get(key, []):
-                if isinstance(finding, dict) and finding.get("id") in entries:
-                    finding["triage"] = entries[finding["id"]]
+                if isinstance(finding, dict):
+                    verdict = match(entries, finding, index)
+                    if verdict is not None:
+                        finding["triage"] = verdict
     return report

@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 from . import __version__
-from . import agents, audit, fixes, ignores, nextsteps, provision, reviews, sandbox, supply_chain, triage, trust
+from . import agents, audit, fixes, ignores, ledger, nextsteps, provision, residue, reviews, sandbox, supply_chain, triage, trust
 from . import report as reporting
 from .detect import detect
 from .scanning import mask_secrets, scan
@@ -31,6 +31,7 @@ def _scan(root: Path) -> dict:
     for finding in report["findings"]:
         finding["fix_available"] = finding["id"] in automatic_ids
     report.update(schema_version=1, stack=detect(root), duration_seconds=round(time.monotonic() - start, 3))
+    ledger.remember_scan(root, report)
     return report
 
 
@@ -116,14 +117,15 @@ def _print_steps(steps: list[dict]) -> None:
             print(f"  {number}. {step['title']}: {step['command']}")
 
 
-def _show(report: dict, as_json: bool = False, root: Path | None = None) -> int:
+def _show(report: dict, as_json: bool = False, root: Path | None = None, brief: bool = False) -> int:
     status, code = _status(report)
     if root is not None:
         report["next_steps"] = nextsteps.after_scan(root, report)
     if as_json:
         report.setdefault("schema_version", 1)
         report.update(status=status, exit_code=code)
-        print(json.dumps(report, indent=2))
+        # Brief output is for agents: no indentation, every byte is a token.
+        print(json.dumps(reporting.brief(report), separators=(",", ":"), ensure_ascii=False) if brief else json.dumps(report, indent=2))
     else:
         print("Seckit\n")
         if report.get("stack"):
@@ -276,8 +278,19 @@ def _print(value: dict) -> None:
 def _audit_command(ns: argparse.Namespace, root: Path) -> int:
     try:
         if ns.command == "surface":
-            _print(audit.attack_surface(root, ns.path, ns.kind, max(1, ns.limit)))
+            _print(audit.attack_surface(root, ns.path, ns.kind, max(1, ns.limit), ns.include_zones, ns.unreviewed))
             return 0
+        if ns.command == "reviewed":
+            result = ledger.mark(root, ns.files, "spot-check" if ns.spot_check else "read")
+            _print(result)
+            return 2 if result["rejected"] else 0
+        if ns.command == "residue":
+            result = residue.residue(root, _scan(root), max(0, ns.sample))
+            if ns.json:
+                _print(result)
+            else:
+                _residue_text(result)
+            return {"incomplete": 2, "attention": 1}.get(result["status"], 0)
         if ns.command == "supply-chain":
             report = triage.annotate(root, supply_chain.scan(root))
             report["schema_version"] = 1
@@ -325,6 +338,33 @@ def _audit_command(ns: argparse.Namespace, root: Path) -> int:
     return 0
 
 
+def _residue_text(result: dict) -> None:
+    print(f"Seckit residue: {result['status']}\n")
+    for item in result["attention"]:
+        detail = ", ".join(f"{k}={_terminal_text(v)}" for k, v in item.items() if k != "kind")
+        print(f"  ! {item['kind']}: {detail}")
+    verdicts, queue = result["verdicts"], result["review_queue"]
+    print(f"Verdicts: {verdicts['stale_count']} stale, {len(verdicts['fixed_but_reported'])} fixed but still reported, "
+          f"{verdicts['orphaned_count']} no longer matching a finding")
+    print(f"Suppression rules: {len(result['suppressions']['rules'])}"
+          + ("" if result["suppressions"]["applied"] or not result["suppressions"]["rules"] else " (not accepted on this machine)"))
+    for rule in result["suppressions"]["rules"]:
+        if rule["flags"]:
+            print(f"  - {_terminal_text(rule['rule'])}: {', '.join(rule['flags'])}")
+    zones = result["blind_spots"]["zones"]
+    if zones:
+        print("Deprioritized: " + ", ".join(f"{name} {z['files']}" for name, z in zones.items()))
+    coverage = queue["coverage"]
+    print(f"Review queue: {queue['reviewed_current']} of {queue['ranked_files']} ranked files read since their last change"
+          + (f" ({coverage:.0%})" if coverage is not None else ""))
+    if result["spot_check"]["files"]:
+        print(f"\nSpot check this week ({result['spot_check']['pool']} file(s) in the pool):")
+        for item in result["spot_check"]["files"]:
+            print(f"  {_terminal_text(item['file'])}  ({item['why']})")
+    for error in result["errors"]:
+        print(f"Incomplete check: {error}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(prog="seckit", description="Security tools for coding agents: scan, review, apply, verify")
@@ -335,7 +375,9 @@ def main(argv: list[str] | None = None) -> int:
              "diff": "Security review data for changes against a git base ref",
              "rule": "Run a custom Semgrep rule or pattern (variant analysis)",
              "triage": "Record a verdict for a finding in .seckit/triage.json",
-             "report": "Full audit report (scan + supply chain + triage) as markdown or SARIF"}
+             "report": "Full audit report (scan + supply chain + triage) as markdown or SARIF",
+             "residue": "Review what the sieve dropped: suppressions, stale verdicts, blind spots, unread files, spot checks",
+             "reviewed": "Record files as read, so later audits skip them until they change (kept outside the project)"}
     helps["trust"] = "Review and accept this project's .seckit/ignore.json and triage.json (terminal only)"
     for command in ("init", "scan", "fix", "doctor", "mcp", "uninstall", *helps):
         cmd = sub.add_parser(command, help=helps.get(command))
@@ -356,7 +398,17 @@ def main(argv: list[str] | None = None) -> int:
             tests = cmd.add_mutually_exclusive_group()
             tests.add_argument("--run-tests", action="store_true", help="Explicitly authorize project test execution after applying")
             tests.add_argument("--skip-tests", action="store_true", help=argparse.SUPPRESS)
+        if command == "scan":
+            cmd.add_argument("--brief", action="store_true",
+                             help="Compact JSON: short findings, rule texts once, suppressed findings as counts")
+        if command == "residue":
+            cmd.add_argument("--sample", type=int, default=5, help="Number of spot-check files (default 5)")
+        if command == "reviewed":
+            cmd.add_argument("files", nargs="+", help="Project-relative files that were read in full")
+            cmd.add_argument("--spot-check", action="store_true", help="These files came from the residue spot-check sample")
         if command == "surface":
+            cmd.add_argument("--include-zones", action="store_true", help="Also map tests, fixtures, examples, docs and generated files")
+            cmd.add_argument("--unreviewed", action="store_true", help="Leave out files read since their last change")
             cmd.add_argument("--path", default="")
             cmd.add_argument("--kind", choices=["entry_points", "sinks", "controls", "insecure_defaults"])
             cmd.add_argument("--limit", type=int, default=200)
@@ -440,8 +492,8 @@ def main(argv: list[str] | None = None) -> int:
                 for warning in report["warnings"]: print("Warning: " + warning, file=sys.stderr)
                 _print_steps(report["next_steps"])
             return 0
-        if ns.command == "scan": return _show(_scan(root), ns.json, root)
-        if ns.command in ("surface", "supply-chain", "diff", "rule", "triage", "report"):
+        if ns.command == "scan": return _show(_scan(root), ns.json, root, ns.brief)
+        if ns.command in ("surface", "supply-chain", "diff", "rule", "triage", "report", "residue", "reviewed"):
             return _audit_command(ns, root)
         if ns.command == "fix":
             if ns.run_tests and not ns.apply:

@@ -22,3 +22,10 @@ _trust_module._record_path = lambda: _Path(_trust_dir) / "trust.json"
 import seckit.sandbox as _sandbox_module  # noqa: E402
 
 _sandbox_module._ISOLATION = []
+
+# Review ledgers and scan snapshots (seckit.ledger) also stay out of the real user cache.
+import seckit.ledger as _ledger_module  # noqa: E402
+
+_ledger_dir = tempfile.mkdtemp(prefix="seckit-test-ledger-")
+atexit.register(shutil.rmtree, _ledger_dir, True)
+_ledger_module._base = lambda: _Path(_ledger_dir) / "projects"

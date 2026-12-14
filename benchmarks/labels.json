@@ -36,6 +36,61 @@
       "rule_id": "seckit.javascript.cors-reflect-credentials",
       "file": "frontend.js",
       "line": 13
+    },
+    {
+      "rule_id": "seckit.go.command-injection",
+      "file": "handler.go",
+      "line": 14
+    },
+    {
+      "rule_id": "seckit.go.sql-injection",
+      "file": "handler.go",
+      "line": 19
+    },
+    {
+      "rule_id": "seckit.go.ssrf",
+      "file": "handler.go",
+      "line": 23
+    },
+    {
+      "rule_id": "seckit.go.path-traversal",
+      "file": "handler.go",
+      "line": 27
+    },
+    {
+      "rule_id": "seckit.go.open-redirect",
+      "file": "handler.go",
+      "line": 31
+    },
+    {
+      "rule_id": "seckit.go.tls-insecure-skip-verify",
+      "file": "handler.go",
+      "line": 34
+    },
+    {
+      "rule_id": "seckit.java.command-injection",
+      "file": "UserController.java",
+      "line": 12
+    },
+    {
+      "rule_id": "seckit.java.sql-injection",
+      "file": "UserController.java",
+      "line": 18
+    },
+    {
+      "rule_id": "seckit.java.path-traversal",
+      "file": "UserController.java",
+      "line": 23
+    },
+    {
+      "rule_id": "seckit.java.open-redirect",
+      "file": "UserController.java",
+      "line": 28
+    },
+    {
+      "rule_id": "seckit.java.unsafe-deserialization",
+      "file": "UserController.java",
+      "line": 33
     }
   ],
   "expected_scanner_categories": [

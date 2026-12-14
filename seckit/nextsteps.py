@@ -51,6 +51,14 @@ def after_scan(root: Path, report: dict[str, Any]) -> list[dict[str, Any]]:
                            "Seckit has exact diffs for these; reviewing them changes nothing.",
                            "seckit fix --check --json",
                            []))
+    stale = sum(1 for f in findings if (f.get("triage") or {}).get("stale"))
+    dropped = len(report.get("suppressed", [])) + sum(1 for f in findings if (f.get("triage") or {}).get("verdict") == "false_positive")
+    if stale or dropped:
+        steps.append(_step("residue", "Check what the sieve dropped",
+                           (f"{stale} verdict(s) are stale: the code changed since they were recorded. " if stale else "")
+                           + f"{dropped} finding(s) are suppressed or marked false positive; residue checks those decisions "
+                           "still hold and picks files for a spot check.",
+                           "seckit residue --json"))
     manual = len(findings) - len(fixable)
     if manual:
         steps.append(_step("review", f"Review {manual} finding(s) without an automatic fix",

@@ -1,0 +1,233 @@
+rules:
+  - id: seckit.go.command-injection
+    languages: [go]
+    mode: taint
+    severity: ERROR
+    message: Request data reaches an operating-system command.
+    pattern-sources:
+      - pattern: $R.URL.Query()
+      - pattern: $R.URL.RawQuery
+      - pattern: $R.URL.Path
+      - pattern: ($R *http.Request).FormValue(...)
+      - pattern: ($R *http.Request).PostFormValue(...)
+      - pattern: ($R *http.Request).Header.Get(...)
+      - pattern: ($R *http.Request).PathValue(...)
+      - pattern: ($R *http.Request).Body
+      - pattern: mux.Vars(...)
+      - pattern: ($C *gin.Context).Query(...)
+      - pattern: ($C *gin.Context).DefaultQuery(...)
+      - pattern: ($C *gin.Context).Param(...)
+      - pattern: ($C *gin.Context).PostForm(...)
+      - pattern: ($C *gin.Context).GetHeader(...)
+      - pattern: $C.QueryParam(...)
+      - pattern: $C.QueryParams()
+      - pattern: $C.FormValue(...)
+      - pattern: ($C *fiber.Ctx).Query(...)
+      - pattern: ($C *fiber.Ctx).Params(...)
+    pattern-sinks:
+      - pattern: exec.Command(...)
+      - pattern: exec.CommandContext(...)
+      - pattern: syscall.Exec(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: An attacker may execute operating-system commands with the application's privileges.
+      remediation: Run a fixed program with an argument list, never a shell with request data; allowlist each argument.
+      license: FSL-1.1-ALv2
+  - id: seckit.go.sql-injection
+    languages: [go]
+    mode: taint
+    severity: ERROR
+    message: Request data reaches the text of a SQL query; use placeholders and bound arguments.
+    pattern-sources:
+      - pattern: $R.URL.Query()
+      - pattern: $R.URL.RawQuery
+      - pattern: $R.URL.Path
+      - pattern: ($R *http.Request).FormValue(...)
+      - pattern: ($R *http.Request).PostFormValue(...)
+      - pattern: ($R *http.Request).Header.Get(...)
+      - pattern: ($R *http.Request).PathValue(...)
+      - pattern: ($R *http.Request).Body
+      - pattern: mux.Vars(...)
+      - pattern: ($C *gin.Context).Query(...)
+      - pattern: ($C *gin.Context).DefaultQuery(...)
+      - pattern: ($C *gin.Context).Param(...)
+      - pattern: ($C *gin.Context).PostForm(...)
+      - pattern: ($C *gin.Context).GetHeader(...)
+      - pattern: $C.QueryParam(...)
+      - pattern: $C.QueryParams()
+      - pattern: $C.FormValue(...)
+      - pattern: ($C *fiber.Ctx).Query(...)
+      - pattern: ($C *fiber.Ctx).Params(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Query($Q, ...)
+              - pattern: $DB.QueryRow($Q, ...)
+              - pattern: $DB.Exec($Q, ...)
+              - pattern: $DB.Prepare($Q)
+              - pattern: $DB.QueryContext($CTX, $Q, ...)
+              - pattern: $DB.QueryRowContext($CTX, $Q, ...)
+              - pattern: $DB.ExecContext($CTX, $Q, ...)
+              - pattern: $DB.PrepareContext($CTX, $Q)
+              - pattern: $DB.Raw($Q, ...)
+          - focus-metavariable: $Q
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: An attacker may alter SQL commands and read or modify database records.
+      remediation: Keep the query text constant and pass request values as arguments ($1, ? placeholders).
+      license: FSL-1.1-ALv2
+  - id: seckit.go.ssrf
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled URL reaches an outbound HTTP request.
+    pattern-sources:
+      - pattern: $R.URL.Query()
+      - pattern: $R.URL.RawQuery
+      - pattern: $R.URL.Path
+      - pattern: ($R *http.Request).FormValue(...)
+      - pattern: ($R *http.Request).PostFormValue(...)
+      - pattern: ($R *http.Request).Header.Get(...)
+      - pattern: ($R *http.Request).PathValue(...)
+      - pattern: ($R *http.Request).Body
+      - pattern: mux.Vars(...)
+      - pattern: ($C *gin.Context).Query(...)
+      - pattern: ($C *gin.Context).DefaultQuery(...)
+      - pattern: ($C *gin.Context).Param(...)
+      - pattern: ($C *gin.Context).PostForm(...)
+      - pattern: ($C *gin.Context).GetHeader(...)
+      - pattern: $C.QueryParam(...)
+      - pattern: $C.QueryParams()
+      - pattern: $C.FormValue(...)
+      - pattern: ($C *fiber.Ctx).Query(...)
+      - pattern: ($C *fiber.Ctx).Params(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Get($U)
+              - pattern: http.Head($U)
+              - pattern: http.Post($U, ...)
+              - pattern: http.PostForm($U, ...)
+              - pattern: http.NewRequest($M, $U, ...)
+              - pattern: http.NewRequestWithContext($CTX, $M, $U, ...)
+              - pattern: ($CL *http.Client).Get($U)
+              - pattern: ($CL *http.Client).Post($U, ...)
+          - focus-metavariable: $U
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: An attacker may cause server requests to internal or restricted network services.
+      remediation: Allowlist destinations and reject private, loopback, and link-local addresses after resolution.
+      license: FSL-1.1-ALv2
+  - id: seckit.go.path-traversal
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled path reaches a filesystem operation.
+    pattern-sources:
+      - pattern: $R.URL.Query()
+      - pattern: $R.URL.RawQuery
+      - pattern: $R.URL.Path
+      - pattern: ($R *http.Request).FormValue(...)
+      - pattern: ($R *http.Request).PostFormValue(...)
+      - pattern: ($R *http.Request).Header.Get(...)
+      - pattern: ($R *http.Request).PathValue(...)
+      - pattern: ($R *http.Request).Body
+      - pattern: mux.Vars(...)
+      - pattern: ($C *gin.Context).Query(...)
+      - pattern: ($C *gin.Context).DefaultQuery(...)
+      - pattern: ($C *gin.Context).Param(...)
+      - pattern: ($C *gin.Context).PostForm(...)
+      - pattern: ($C *gin.Context).GetHeader(...)
+      - pattern: $C.QueryParam(...)
+      - pattern: $C.QueryParams()
+      - pattern: $C.FormValue(...)
+      - pattern: ($C *fiber.Ctx).Query(...)
+      - pattern: ($C *fiber.Ctx).Params(...)
+    pattern-sanitizers:
+      - pattern: filepath.Base(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.Open($P)
+              - pattern: os.OpenFile($P, ...)
+              - pattern: os.ReadFile($P)
+              - pattern: os.WriteFile($P, ...)
+              - pattern: os.Create($P)
+              - pattern: os.Remove($P)
+              - pattern: os.RemoveAll($P)
+              - pattern: ioutil.ReadFile($P)
+              - pattern: http.ServeFile($W, $REQ, $P)
+              - pattern: ($C *gin.Context).File($P)
+          - focus-metavariable: $P
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: Path manipulation may read, overwrite or delete files outside the intended directory.
+      remediation: Join with a fixed base directory, clean the result and verify it stays inside the base.
+      license: FSL-1.1-ALv2
+  - id: seckit.go.open-redirect
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled URL is used as a redirect target.
+    pattern-sources:
+      - pattern: $R.URL.Query()
+      - pattern: $R.URL.RawQuery
+      - pattern: $R.URL.Path
+      - pattern: ($R *http.Request).FormValue(...)
+      - pattern: ($R *http.Request).PostFormValue(...)
+      - pattern: ($R *http.Request).Header.Get(...)
+      - pattern: ($R *http.Request).PathValue(...)
+      - pattern: ($R *http.Request).Body
+      - pattern: mux.Vars(...)
+      - pattern: ($C *gin.Context).Query(...)
+      - pattern: ($C *gin.Context).DefaultQuery(...)
+      - pattern: ($C *gin.Context).Param(...)
+      - pattern: ($C *gin.Context).PostForm(...)
+      - pattern: ($C *gin.Context).GetHeader(...)
+      - pattern: $C.QueryParam(...)
+      - pattern: $C.QueryParams()
+      - pattern: $C.FormValue(...)
+      - pattern: ($C *fiber.Ctx).Query(...)
+      - pattern: ($C *fiber.Ctx).Params(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Redirect($W, $REQ, $U, ...)
+              - pattern: $C.Redirect($CODE, $U)
+          - focus-metavariable: $U
+    metadata:
+      category: security
+      confidence: MEDIUM
+      impact: Users may be sent to attacker-controlled sites that look like part of the application.
+      remediation: Redirect only to relative paths or allowlisted hosts.
+      license: FSL-1.1-ALv2
+  - id: seckit.go.tls-insecure-skip-verify
+    languages: [go]
+    severity: WARNING
+    message: TLS certificate verification is disabled.
+    pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+    metadata:
+      category: security
+      confidence: HIGH
+      impact: A network attacker may intercept or alter traffic to the remote service.
+      remediation: Remove InsecureSkipVerify and configure RootCAs if a private CA is used.
+      license: FSL-1.1-ALv2
+  - id: seckit.go.weak-hash
+    languages: [go]
+    severity: WARNING
+    message: MD5 or SHA-1 is not collision resistant; do not use it for passwords, signatures or integrity.
+    pattern-either:
+      - pattern: md5.New()
+      - pattern: md5.Sum(...)
+      - pattern: sha1.New()
+      - pattern: sha1.Sum(...)
+    metadata:
+      category: security
+      confidence: LOW
+      impact: Collisions or fast brute force may defeat the check that relies on this hash.
+      remediation: Use SHA-256 for integrity, HMAC for authentication, and bcrypt, scrypt or Argon2 for passwords.
+      license: FSL-1.1-ALv2

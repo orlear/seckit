@@ -33,7 +33,7 @@ def sarif(report: dict[str, Any]) -> dict[str, Any]:
         triage = f.get("triage") or {}
         if triage:
             result["properties"]["triage"] = triage
-            if triage.get("verdict") == "false_positive":
+            if triage.get("verdict") == "false_positive" and not triage.get("stale"):
                 suppressions.append({"kind": "external", "status": "accepted", "justification": str(triage.get("reason", ""))})
         if suppressions:
             result["suppressions"] = suppressions
@@ -55,7 +55,9 @@ def markdown(report: dict[str, Any], surface: dict[str, Any] | None = None, titl
     findings = report.get("findings", [])
     groups: dict[str, list[dict[str, Any]]] = {"true_positive": [], "untriaged": [], "needs_info": [], "fixed": [], "false_positive": []}
     for f in findings:
-        groups.get((f.get("triage") or {}).get("verdict", "untriaged"), groups["untriaged"]).append(f)
+        verdict = (f.get("triage") or {}).get("verdict", "untriaged")
+        # A verdict whose code changed since it was recorded needs a new look.
+        groups.get("untriaged" if (f.get("triage") or {}).get("stale") else verdict, groups["untriaged"]).append(f)
     lines = [f"# {title}", ""]
     status = "incomplete" if report.get("errors") else "findings" if findings else "clean"
     lines += [f"Status: **{status}**. Findings: {len(findings)} "
@@ -78,6 +80,8 @@ def markdown(report: dict[str, Any], surface: dict[str, Any] | None = None, titl
         lines += [f"## {heading}", "", "| Priority | Title | Location | Category | Note |", "|---|---|---|---|---|"]
         for f in items:
             note = (f.get("triage") or {}).get("reason") or f.get("remediation")
+            if (f.get("triage") or {}).get("stale"):
+                note = f"Stale {f['triage'].get('verdict')} verdict, code changed since: {note}"
             lines.append(f"| {_cell(f.get('priority'))} | {_cell(f.get('title'))} | `{_cell(f.get('file'))}:{_cell(f.get('line'))}` "
                          f"| {_cell(f.get('category'))} | {_cell(note)} |")
         lines.append("")
@@ -97,3 +101,41 @@ def markdown(report: dict[str, Any], surface: dict[str, Any] | None = None, titl
               "Rule matches are heuristic until triaged. A clean result does not prove the absence of vulnerabilities; "
               "business logic, authorization design and multi-file data flow need manual review.", ""]
     return "\n".join(lines)
+
+
+# Fields an agent needs to decide what to read next. Static rule texts move to
+# `rules`, once per rule, instead of being repeated on every finding.
+_BRIEF = ("id", "priority", "severity", "category", "zone", "rule_id", "title", "file", "line", "snippet",
+          "fix_available", "package", "installed_version", "fixed_version")
+_RULE_TEXT = ("explanation", "impact", "remediation")
+_RULE_TEXT_WIDTH = 280  # full texts: `scan --json` without --brief, or MCP `findings` with an id
+
+
+def brief(report: dict[str, Any]) -> dict[str, Any]:
+    """A compact report: short findings, shared rule texts, suppressed findings as counts."""
+    rules: dict[str, dict[str, Any]] = {}
+
+    def short(f: dict[str, Any]) -> dict[str, Any]:
+        item = {k: f[k] for k in _BRIEF if f.get(k) not in (None, "", [])}
+        if f.get("triage"):
+            item["triage"] = {k: f["triage"][k] for k in ("verdict", "stale", "matched_by") if k in f["triage"]}
+        rule = rules.setdefault(str(f.get("rule_id")), {})
+        for key in _RULE_TEXT:
+            if f.get(key) and f.get(key) != f.get("title") and key not in rule:
+                text = str(f[key])
+                rule[key] = text if len(text) <= _RULE_TEXT_WIDTH else text[:_RULE_TEXT_WIDTH - 1] + "…"
+        return item
+
+    findings = [short(f) for f in report.get("findings", []) if isinstance(f, dict)]
+    suppressed: dict[str, int] = {}
+    for f in report.get("suppressed", []):
+        reason = str(f.get("suppressed_reason", ""))[:200]
+        suppressed[reason] = suppressed.get(reason, 0) + 1
+    zones: dict[str, int] = {}
+    for f in report.get("findings", []):
+        zones[str(f.get("zone") or "production")] = zones.get(str(f.get("zone") or "production"), 0) + 1
+    out = {k: v for k, v in report.items() if k not in ("findings", "suppressed", "coverage")}
+    out.update(findings=findings, rules={k: v for k, v in rules.items() if v}, findings_by_zone=zones,
+               suppressed_by_reason=suppressed, brief=True,
+               coverage={k: v for k, v in (report.get("coverage") or {}).items() if k != "excluded_dirs"})
+    return out
