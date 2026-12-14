@@ -119,7 +119,7 @@ class RootAndCommandTests(unittest.TestCase):
                 text = (root / relative).read_text()
                 self.assertNotIn(str(root), text)
                 self.assertNotIn(sys.executable, text)
-            self.assertIn("`seckit scan --json`", (root / "AGENTS.md").read_text())
+            self.assertIn("`seckit scan --json --brief`", (root / "AGENTS.md").read_text())
             self.assertIn("next_steps", (root / "AGENTS.md").read_text())
 
 

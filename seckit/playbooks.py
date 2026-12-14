@@ -15,7 +15,11 @@ Do not run project code, tests or builds unless the user asked for it.
   and the assets worth stealing (credentials, PII, money, code execution).
 - `attack_surface` lists entry points, sinks, auth controls and insecure
   defaults, plus `review_order`: files ranked for manual reading. Files with
-  `unguarded_entry: true` expose routes without visible auth markers.
+  `unguarded_entry: true` expose routes without visible auth markers. Tests,
+  fixtures, examples, docs and generated files are only counted under
+  `deprioritized`; the residue step below samples them.
+- On a repeat audit pass `unreviewed: true` (`surface --unreviewed`): files
+  read since their last change leave the review order.
 
 ## 2. Automated baseline
 - `scan` (Trivy + Semgrep + secrets) and `supply_chain` (install scripts, URL
@@ -25,7 +29,8 @@ Do not run project code, tests or builds unless the user asked for it.
 
 ## 3. Manual review, by vulnerability class
 For each high-ranked file, trace every entry point to the sinks it reaches
-(`read_code`, `search_code`). Do not load specialist skills up front. Load
+(`read_code`, `search_code`). After reading a file in full, record it with
+`mark_reviewed` (`seckit reviewed FILE`). Do not load specialist skills up front. Load
 one only when the review reaches its area and needs more depth than this list,
 and only that one: `seckit-access-control` for an auth-heavy codebase or a
 confirmed access-control bug, `seckit-agent-security` when the code calls an
@@ -76,11 +81,28 @@ fixed) and a reason. Triage never hides findings; only the owner edits
   framework's safe API (parameterized queries, argument lists, allowlists).
 - Re-run `scan`, `supply_chain` and the variant rule. Mark fixed findings.
 
-## 7. Report
+## 7. Residue: what the sieve dropped
+Everything above narrows what you read: scanner rules, `.seckit/ignore.json`,
+false-positive verdicts, zones and the review order. Run `residue` and close
+each item before reporting:
+- `verdicts.stale` and `verdicts.fixed_but_reported`: re-read and re-triage.
+- `suppressions.rules` with `hides_p0_p1`, `hides_credential` or
+  `covers_production_code`: tell the user which rule and why; only the owner
+  edits the file. `matches_nothing` rules can go; say so.
+- `blind_spots`: excluded folders with source, languages without Semgrep
+  rules and `zone_files_with_entry_points` (a route in `tests/` may be
+  deployed) need a manual look or a stated limit in the report.
+- `spot_check.files`: read each in full as if it ranked first; triage what you
+  find, then `mark_reviewed` with `spot_check: true`. A real issue in the
+  sample means the sieve is too coarse there: widen the review of that pool.
+- `review_queue.next`: ranked files nobody has read since they changed.
+
+## 8. Report
 `audit_report` (markdown) groups findings by verdict with attack-surface
 summary; `format: sarif` produces SARIF 2.1.0 for code-scanning dashboards.
 Each confirmed issue in your summary needs: location, exploit scenario,
-impact, fix, verification. State limits and what was not reviewed.
+impact, fix, verification. State limits and what was not reviewed, with the
+residue numbers: review coverage, spot checks done, open blind spots.
 """
 
 DIFF = """\
@@ -97,7 +119,8 @@ Review only what changed, but follow data flow into unchanged code.
 4. Dependency and CI changes: run `supply_chain` and check new packages,
    install scripts, workflow triggers and permissions.
 5. `findings_in_changed_files` with `in_changed_lines: true` were introduced
-   or touched by this change; triage them first.
+   or touched by this change; triage them first. A verdict with `stale: true`
+   was recorded before this change touched its code: decide it again.
 6. Summarize: risk level of the change, confirmed issues, required fixes,
    and questions for the author.
 """
@@ -121,7 +144,10 @@ Start from one confirmed finding (use `findings` with its id, then `read_code`).
 TRIAGE = """\
 # Finding triage
 
-For each finding (`findings`, highest priority first):
+For each finding (`findings` with `untriaged: true` and `brief: true`,
+highest priority first). Verdicts follow a finding when its lines move
+(`matched_by: fingerprint`); a verdict with `stale: true` was recorded for
+code that has since changed and must be decided again.
 1. `read_code` around the location; identify source, sink and the path between.
 2. Decide with evidence:
    - true_positive: attacker-controlled data reaches the sink unprotected, or a

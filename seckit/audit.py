@@ -19,11 +19,15 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import sandbox
+from . import ledger, sandbox
 from .scanning import _ABS, _run, mask_secrets, normalize_semgrep
+from .zones import zone
 
 SKIP_DIRS = {".git", ".seckit", ".guardkit", "node_modules", ".venv", "venv", "dist", "build", ".next", "vendor",
              "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", "target", "coverage"}
+# Output folder names are skipped only at the project root, as in `scan`, so
+# `src/build/handler.py` is mapped and reviewed like any other source file.
+ROOT_ONLY_DIRS = {"dist", "build", ".next", "vendor", "target", "coverage"}
 MAX_FILE = 1_000_000
 MAX_FILES = 20_000
 SOURCE_SUFFIXES = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte",
@@ -169,7 +173,9 @@ def iter_files(root: Path, suffixes: set[str] | None = None, prefix: str = "",
             return
     count = 0
     for current, dirs, names in os.walk(start, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (Path(current) / d).is_symlink())
+        at_root = Path(current) == root
+        dirs[:] = sorted(d for d in dirs if (d not in SKIP_DIRS or (d in ROOT_ONLY_DIRS and not at_root))
+                         and not (Path(current) / d).is_symlink())
         for name in sorted(names):
             path = Path(current) / name
             if suffixes is not None and path.suffix.lower() not in suffixes and name not in suffixes:
@@ -231,44 +237,82 @@ def _signals(text: str, suffix: str) -> list[tuple[int, str, str, str]]:
     return hits
 
 
-def attack_surface(root: Path, path: str = "", kind: str | None = None, limit: int = 200) -> dict[str, Any]:
-    """Map entry points, dangerous sinks, security controls and insecure defaults."""
+def score(counts: dict[str, int]) -> int:
+    return counts["entry"] * 3 + counts["sink"] * 2 + counts["default"] * 2 - min(counts["auth"], counts["entry"])
+
+
+def profiles(root: Path, path: str = "", walk: dict[str, Any] | None = None
+             ) -> Iterator[tuple[str, Path, str | None, list[tuple[int, str, str, str]]]]:
+    """(relative path, path, zone, signal hits) for each readable source file."""
+    for rel, file in iter_files(root, SOURCE_SUFFIXES, path, walk):
+        text = read_text(file)
+        if text is None:
+            continue
+        hits = _signals(text, file.suffix.lower())
+        if "/pages/api/" in "/" + rel or "/app/api/" in "/" + rel:
+            hits.insert(0, (1, "entry", "next-api-file", ""))
+        yield rel, file, zone(rel), hits
+
+
+def attack_surface(root: Path, path: str = "", kind: str | None = None, limit: int = 200,
+                   include_zones: bool = False, unreviewed: bool = False) -> dict[str, Any]:
+    """Map entry points, dangerous sinks, security controls and insecure defaults.
+
+    Tests, fixtures, examples, docs and generated files are left out of the
+    lists and the review order unless `include_zones`; `deprioritized` counts
+    them and `seckit residue` samples them. With `unreviewed`, files read since
+    their last change (`seckit reviewed`) leave the review order.
+    """
     root = Path(root).resolve()
     lists: dict[str, list[dict[str, Any]]] = {name: [] for name in _KINDS.values()}
     per_file: dict[str, dict[str, int]] = {}
     languages: dict[str, int] = {}
     totals = {name: 0 for name in _KINDS.values()}
+    deprioritized: dict[str, dict[str, int]] = {}
     scanned = 0
     walk: dict[str, Any] = {}
-    for rel, file in iter_files(root, SOURCE_SUFFIXES, path, walk):
-        text = read_text(file)
-        if text is None:
-            continue
+    for rel, file, area, hits in profiles(root, path, walk):
         scanned += 1
+        if area is not None and not include_zones:
+            bucket = deprioritized.setdefault(area, {"files": 0, "signals": 0})
+            bucket["files"] += 1
+            bucket["signals"] += sum(1 for hit in hits if hit[1] != "auth")
+            continue
         suffix = file.suffix.lower()
         languages[suffix] = languages.get(suffix, 0) + 1
-        hits = _signals(text, suffix)
-        if "/pages/api/" in "/" + rel or "/app/api/" in "/" + rel:
-            hits.insert(0, (1, "entry", "next-api-file", ""))
         for number, k, label, line in hits:
-            bucket = _KINDS[k]
-            totals[bucket] += 1
+            bucket_name = _KINDS[k]
+            totals[bucket_name] += 1
             per_file.setdefault(rel, {"entry": 0, "sink": 0, "auth": 0, "default": 0})[k] += 1
-            if (kind is None or kind == bucket) and len(lists[bucket]) < limit:
-                lists[bucket].append({"file": rel, "line": number, "label": label, "snippet": snippet(line)})
-    ranked = []
+            if (kind is None or kind == bucket_name) and len(lists[bucket_name]) < limit:
+                lists[bucket_name].append({"file": rel, "line": number, "label": label, "snippet": snippet(line)})
+    ranked, skipped = [], 0
+    reviewed = ledger.reviewed(root)
     for rel, c in per_file.items():
-        score = c["entry"] * 3 + c["sink"] * 2 + c["default"] * 2 - min(c["auth"], c["entry"])
         if c["entry"] or c["sink"] or c["default"]:
-            ranked.append({"file": rel, "score": score, "entry_points": c["entry"], "sinks": c["sink"],
-                           "controls": c["auth"], "insecure_defaults": c["default"],
-                           "unguarded_entry": bool(c["entry"] and not c["auth"])})
+            state = ledger.review_state(root, rel, reviewed)
+            if unreviewed and state == "current":
+                skipped += 1
+                continue
+            row = {"file": rel, "score": score(c), "entry_points": c["entry"], "sinks": c["sink"],
+                   "controls": c["auth"], "insecure_defaults": c["default"],
+                   "unguarded_entry": bool(c["entry"] and not c["auth"])}
+            if zone(rel):
+                row["zone"] = zone(rel)
+            if state:
+                row["reviewed"] = state
+            ranked.append(row)
     ranked.sort(key=lambda r: (-r["score"], r["file"]))
     result: dict[str, Any] = {"files_scanned": scanned, "languages": dict(sorted(languages.items())), "totals": totals,
                               "review_order": ranked[:50],
                               "truncated": any(totals[k] > len(lists[k]) for k in lists if kind in (None, k)),
                               "files_truncated": walk["truncated"], "files_too_large": len(walk["oversized"]),
-                              "note": "Heuristic signals for manual review. A sink is a place to trace input into, not a finding."}
+                              "deprioritized": dict(sorted(deprioritized.items())),
+                              "note": "Heuristic signals for manual review. A sink is a place to trace input into, not a finding. "
+                                      "Files under `deprioritized` (tests, fixtures, examples, docs, generated) are left out; "
+                                      "`seckit residue` samples them."}
+    if unreviewed:
+        result["already_reviewed"] = skipped
     for name, items in lists.items():
         if kind is None or kind == name:
             result[name] = items

@@ -40,7 +40,40 @@ description updates reach existing projects; a header you edited is kept.
 | | `read_code` | Numbered file lines, max 500 per call, credential-shaped values masked; credential files and `.git/` refused |
 | `triage ID --verdict V --reason R` | `triage` | Stores `true_positive`, `false_positive`, `needs_info` or `fixed` with a reason in `.seckit/triage.json` |
 | `trust` | | Shows `.seckit/ignore.json` and `.seckit/triage.json` and, after confirmation in a terminal, applies them on this machine |
+| `residue [--sample N]` | `residue` | What the sieve dropped: suppression rules that hide P0/P1, credentials or production code, or match nothing; stale and contradicted triage verdicts; blind spots (excluded folders with source, languages without Semgrep rules, files with no signal, entry points in tests); ranked files not read since they changed; a weekly spot-check sample. Exit 1 when something needs attention |
+| `reviewed FILE... [--spot-check]` | `mark_reviewed` | Records files read in full with their content hash, in the user cache outside the project; `surface --unreviewed` and `residue` skip them until they change |
 | `report --format markdown\|sarif\|json [--output F]` | `audit_report` | Scan + supply-chain findings with triage verdicts; Markdown adds an attack-surface summary, SARIF 2.1.0 suits GitHub code scanning |
+
+`scan --brief` (MCP `findings` with `brief: true`) returns short findings
+with a masked `snippet` and each rule's texts once under `rules`. `surface`
+leaves tests, fixtures, examples, docs and generated files out of its lists
+and review order and counts them under `deprioritized` (`--include-zones`
+maps them too). MCP `findings` also filters by `zone` and `untriaged`.
+
+## The sieve and its residue
+
+Scanners, `.seckit/ignore.json`, triage verdicts, path zones and the review
+order decide what an agent reads. That keeps an audit fast and cheap, and it
+is also where a real issue can be lost. Seckit keeps the narrowing checkable:
+
+- Verdicts are bound to code. Each finding carries a `fingerprint` (the masked
+  text of its line) and a `context` hash (the nearest meaningful lines around
+  it; blank and comment lines are ignored). `triage` stores both from the
+  latest scan on this machine. A verdict follows its finding when lines move
+  (`matched_by: fingerprint`) and is marked `stale: true` when the code around
+  it changes. A stale false positive is no SARIF suppression and is listed as
+  untriaged in Markdown reports. Hashes use masked text, so secret values never
+  influence them.
+- Zones lower priority and never hide: findings keep a `zone` and sort after
+  production code of the same priority.
+- `residue` reviews every removal and draws a spot-check sample each ISO week,
+  one file per pool in turn: production files under a path suppression, files
+  in languages without Semgrep rules, production files with no signal and no
+  finding, then zone files with entry points or insecure defaults, then zone
+  files with sinks. Files read since their last change leave the pool, so the
+  sample covers the whole residue over time.
+- The review ledger (`reviewed`) lives in the user cache. A cloned repository
+  cannot mark its own files as reviewed.
 
 MCP prompts: `security_audit`, `differential_review`, `variant_analysis`,
 `triage_findings`, `access_control_review`, `agent_security_review`,
@@ -48,7 +81,7 @@ MCP prompts: `security_audit`, `differential_review`, `variant_analysis`,
 
 Exit codes match `scan`: 0 nothing found, 1 findings (for `diff`: new risky
 lines, removed controls or findings in changed files), 2 incomplete or usage
-error. `surface` and `triage` return 0.
+error. `surface` and `triage` return 0; `reviewed` returns 2 when a path was rejected.
 
 ## Safety notes
 

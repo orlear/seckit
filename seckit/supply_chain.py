@@ -14,7 +14,7 @@ from typing import Any
 
 from . import ignores
 from .audit import iter_files, read_text, snippet
-from .scanning import UNTRUSTED, _finding
+from .scanning import UNTRUSTED, _finding, locate
 
 _INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "prepublish")
 _URL_SPEC = re.compile(r"^(?:git\+|git:|github:|gitlab:|bitbucket:|https?://|file:|link:)|^[\w.-]+/[\w.-]+(?:#.*)?$")
@@ -243,7 +243,7 @@ def scan(root: Path) -> dict[str, Any]:
             errors.append(f"Supply-chain check could not parse {rel[:200]}")
     order = {"P0": 0, "P1": 1, "P2": 2, "P3": 3, "P4": 4}
     unique = {f["id"]: f for f in out}
-    findings = sorted(unique.values(), key=lambda f: (order[f["priority"]], f["file"], f["line"]))
+    findings = sorted(locate(root, list(unique.values())), key=lambda f: (order[f["priority"]], f["zone"] is not None, f["file"], f["line"]))
     relevant = [rel for rel in walk["oversized"] if _relevant(rel)]
     if relevant:
         errors.append(f"Supply-chain check skipped {len(relevant)} manifest(s) over {_MAX_MANIFEST // 1_000_000} MB")

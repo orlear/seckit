@@ -42,7 +42,7 @@ class AgentInstallTests(unittest.TestCase):
                 self.assertEqual(skill.count("name: seckit"), 1)
             cursor = (root / ".cursor/rules/seckit.mdc").read_text()
             self.assertIn("alwaysApply: true", cursor)
-            self.assertIn("-I -m seckit scan --json", cursor)
+            self.assertIn("-I -m seckit scan --json --brief", cursor)
             self.assertNotIn(str(root.resolve()), cursor)
             self.assertEqual(agents.install(root), [])
 
@@ -353,7 +353,7 @@ class SafeFixTests(unittest.TestCase):
             self.assertEqual(len(callback_calls), 1)
             self.assertEqual(messages[0]["result"]["serverInfo"]["name"], "seckit")
             self.assertEqual([tool["name"] for tool in messages[1]["result"]["tools"]], ["scan", "findings", "propose_safe_fixes", "apply_safe_fixes",
-                              "attack_surface", "supply_chain", "diff_review", "rule_scan", "search_code", "read_code", "triage", "audit_report"])
+                              "attack_surface", "residue", "mark_reviewed", "supply_chain", "diff_review", "rule_scan", "search_code", "read_code", "triage", "audit_report"])
             self.assertEqual((root / ".gitignore").read_text(), f"# {mcp_token}\n")
             self.assertEqual(messages[2]["result"]["structuredContent"]["findings"][0]["id"], "a")
             self.assertEqual(messages[3]["result"]["structuredContent"]["findings"][0]["id"], "a")

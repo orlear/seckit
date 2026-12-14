@@ -31,6 +31,7 @@ Seckit finds vulnerabilities and leaked secrets. Your agent reviews the findings
 | ⛓️ **Supply chain** | catches install scripts, git and URL dependencies, dependency confusion, GitHub Actions injection and `curl \| sh` |
 | 🔁 **Variants** | hunts siblings of a confirmed bug with a custom Semgrep rule or regex |
 | ✅ **Triage** | records true/false positive verdicts with reasons and exports Markdown and SARIF reports |
+| 🧹 **Residue review** | checks what the sieve dropped: suppressions hiding real issues, stale verdicts, blind spots, unread files, and picks files for a weekly spot check |
 | 🤖 **Agent** | plugs into Claude Code, Codex, Cursor and OpenCode via instructions and MCP; the agent reviews findings and applies reviewed fixes |
 
 ## Install
