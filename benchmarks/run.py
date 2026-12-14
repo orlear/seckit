@@ -1,8 +1,11 @@
 """Measure findings on labeled clean and vulnerable fixtures (not a general quality claim)."""
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -14,6 +17,21 @@ from seckit.scanning import scan  # noqa: E402
 
 HERE = Path(__file__).parent
 LABELS = json.loads((HERE / "labels.json").read_text(encoding="utf-8"))
+
+
+def positive_copy(target: Path) -> Path:
+    """The positive fixture with a token-shaped credential in place of its placeholder.
+
+    Trivy allowlists values containing "example", and a committed token-shaped
+    literal trips push protection, so the fake token is built here, as in
+    acceptance.py. Labels use paths relative to the fixture, so the copy scores the same.
+    """
+    project = target / "positive"
+    shutil.copytree(HERE / LABELS["positive_fixture"], project)
+    dockerfile = project / "Dockerfile"
+    fake_token = "ghp_" + hashlib.sha256(b"seckit-acceptance-fixture").hexdigest()[:36]
+    dockerfile.write_text(dockerfile.read_text().replace("__FAKE_GITHUB_TOKEN__", fake_token))
+    return project
 
 
 def ratio(numerator: int, denominator: int):
@@ -45,7 +63,9 @@ def _summary(result: dict) -> None:
     code, sizes = result["static_rule_precision_recall"], result["output_size"]
     lines = ["## Seckit benchmark", "",
              f"Rules: precision {code['precision']}, recall {code['recall']} "
-             f"({code['true_positive']}/{code['expected']} expected matches, {code['false_positive']} false positives).", "",
+             f"({code['true_positive']}/{code['expected']} expected matches, {code['false_positive']} false positives). "
+             f"P0: {result['p0_precision_recall']['true_positive']}/{result['p0_precision_recall']['expected']}, "
+             f"{result['p0_precision_recall']['false_positive']} false positives.", "",
              "| Output | Full, ~tokens | Reduced, ~tokens | Saved |", "|---|---|---|---|"]
     for name in ("scan_positive_fixture", "surface_repository"):
         row = sizes[name]
@@ -69,7 +89,8 @@ def main() -> None:
     positive_root = HERE / LABELS["positive_fixture"]
     clean_root = HERE / LABELS["clean_fixture"]
     started = time.perf_counter()
-    positive = scan(positive_root, args.trivy, args.semgrep)
+    with tempfile.TemporaryDirectory(prefix="seckit-benchmark-") as tmp:
+        positive = scan(positive_copy(Path(tmp)), args.trivy, args.semgrep)
     clean = scan(clean_root, args.trivy, args.semgrep)
     hard_negative = scan(HERE / LABELS["hard_negative_fixture"], args.trivy, args.semgrep)
     elapsed = time.perf_counter() - started
@@ -125,7 +146,8 @@ def main() -> None:
     }
     print(json.dumps(result, indent=2))
     _summary(result)
-    return 1 if code_metrics["false_negative"] or code_metrics["false_positive"] else 0
+    failed = code_metrics["false_negative"] or code_metrics["false_positive"] or p0_metrics["false_negative"] or p0_metrics["false_positive"]
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
